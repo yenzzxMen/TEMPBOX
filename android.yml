@@ -1,0 +1,77 @@
+name: Build TEMPBOX APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Extract ZIP
+        run: |
+          shopt -s nullglob nocaseglob
+          zips=(TEMPBOX*.zip)
+          if [ ${#zips[@]} -ne 1 ]; then
+            echo "::error::Repo root me exactly ek TEMPBOX zip honi chahiye. Mili: ${#zips[@]}"
+            exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/src"
+          unzip -q "${zips[0]}" -d "$RUNNER_TEMP/src"
+          settings=$(find "$RUNNER_TEMP/src" -maxdepth 3 -name settings.gradle.kts | head -n 1)
+          if [ -z "$settings" ]; then
+            echo "::error::ZIP ke andar Android project nahi mila"
+            exit 1
+          fi
+          echo "PROJECT_DIR=$(dirname "$settings")" >> "$GITHUB_ENV"
+
+      - name: Check secrets
+        env:
+          RAPIDAPI_KEY: ${{ secrets.RAPIDAPI_KEY }}
+          RAPIDAPI_HOST: ${{ secrets.RAPIDAPI_HOST }}
+        run: |
+          missing=0
+          [ -n "$RAPIDAPI_KEY" ] || { echo "::error::Secret RAPIDAPI_KEY missing"; missing=1; }
+          [ -n "$RAPIDAPI_HOST" ] || { echo "::error::Secret RAPIDAPI_HOST missing"; missing=1; }
+          exit $missing
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build debug APK
+        env:
+          RAPIDAPI_KEY: ${{ secrets.RAPIDAPI_KEY }}
+          RAPIDAPI_HOST: ${{ secrets.RAPIDAPI_HOST }}
+        run: |
+          set -o pipefail
+          cd "$PROJECT_DIR"
+          bash gradlew :app:assembleDebug --no-daemon --stacktrace 2>&1 | tee "$GITHUB_WORKSPACE/build.log"
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: TEMPBOX-debug-apk
+          path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+
+      - name: Upload logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: TEMPBOX-build-logs
+          path: build.log
+          if-no-files-found: ignore
